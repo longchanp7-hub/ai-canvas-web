@@ -50,7 +50,7 @@ dialog{padding:12px;border:1px solid #cbd5e1;border-radius:14px;color:inherit;wi
 <div id="app">
 <main id="work"></main><div id="toolDock"><div id="sharedTools" class="tools" role="group" aria-label="左右共通の描画ツール"></div></div>
 <section id="chatBox" aria-label="チャット"><div id="chatGrip" role="separator" tabindex="0" aria-label="チャット欄の高さ" aria-orientation="horizontal" aria-controls="chatLog"></div><div id="chatLog" role="log" aria-label="会話履歴" tabindex="0"></div></section><div id="files"></div><form id="compose"><button type="button" id="attach" aria-label="ファイルを添付">＋</button><input type="file" id="pick" multiple hidden><textarea id="draft" rows="1" maxlength="4000" aria-label="指示" placeholder="ここに指示を書く"></textarea><button id="send">送信（試す）</button></form>
-<div class="bar"><div id="status" role="status">ウェブ試作 0.4.9 · 端末内のみ</div><button id="installWeb" hidden type="button">アプリをインストール</button></div>
+<div class="bar"><div id="status" role="status">ウェブ試作 0.5.0 · 端末内のみ</div><button id="installWeb" hidden type="button">アプリをインストール</button></div>
 </div>
 
 <script>
@@ -58,7 +58,7 @@ dialog{padding:12px;border:1px solid #cbd5e1;border-radius:14px;color:inherit;wi
 const $=id=>document.getElementById(id), ns='http://www.w3.org/2000/svg';
 const blank=()=>({ink:{result:[],rough:[]},draft:'',files:[],history:[],roughOpen:true});
 let data=blank(), db, ready=false, expanded=null, mobileRough=false, busy=false;
-let mode='pen', active=null;const undo=[], panels={}, penColor='#c32246';
+let mode='pen', active=null;const undo=[], redo=[], panels={}, penColor='#c32246';
 const say=t=>$('status').textContent=t;
 const clone=x=>structuredClone(x);
 function node(tag, attrs={}, content){
@@ -196,6 +196,21 @@ function toolIcon(value){
  const d=value==='pen'?'M4 20l1-5L16 4l4 4L9 19l-5 1Zm10-14 4 4':'M4 14 13 5l7 7-7 7H9l-5-5Zm4-4 7 7m-2 2h8';
  svg.append(node('path',{d}));return svg;
 }
+function pushStrokeHistory(before){
+ undo.push(before);if(undo.length>24)undo.shift();
+ redo.length=0;
+ updateInkHistoryButtons();
+}
+function updateInkHistoryButtons(){
+ const back=$('undoInk'),forward=$('redoInk');
+ if(back)back.disabled=!undo.length;
+ if(forward)forward.disabled=!redo.length;
+}
+function redrawInkHistory(){
+ updateInkHistoryButtons();
+ for(const k of Object.keys(panels))change(k);
+ save();
+}
 function installTools(){
  const bar=$('sharedTools'), buttons=[];
  for(const [value,title] of [['pen','ペン'],['erase','消しゴム']]){
@@ -206,9 +221,23 @@ function installTools(){
   button.onclick=()=>{mode=value;for(const [v,b] of buttons)b.setAttribute('aria-pressed',String(v===mode));};
   buttons.push([value,button]);bar.append(button);
  }
- const back=document.createElement('button');back.type='button';back.textContent='戻す';back.disabled=true;
- back.id='undoInk';back.onclick=()=>{if(active||!undo.length)return;data.ink=undo.pop();back.disabled=!undo.length;for(const k of Object.keys(panels))change(k);save();};
- bar.append(back);const rough=document.createElement('button');rough.id='switchRough';rough.type='button';bar.append(rough);
+ const back=document.createElement('button'), forward=document.createElement('button');
+ for(const [button,id,label,icon] of [
+  [back,'undoInk','戻る','↶'],[forward,'redoInk','進む','↷']
+ ]){
+  button.id=id;button.type='button';button.disabled=true;button.textContent=icon;
+  button.title=label;button.setAttribute('aria-label',label);
+  button.style.cssText='font-size:25px;font-weight:750;min-width:46px;line-height:1';
+ }
+ back.onclick=()=>{
+  if(active||!undo.length)return;
+  redo.push(clone(data.ink));data.ink=undo.pop();redrawInkHistory();
+ };
+ forward.onclick=()=>{
+  if(active||!redo.length)return;
+  undo.push(clone(data.ink));data.ink=redo.pop();redrawInkHistory();
+ };
+ bar.append(back,forward);const rough=document.createElement('button');rough.id='switchRough';rough.type='button';bar.append(rough);
  const work=$('work');
  const move=e=>{
   if(active?.id!==e.pointerId)return;
@@ -221,9 +250,9 @@ function installTools(){
   if(e.type==='pointercancel')data.ink=active.before;
   else{
    if(e.type==='pointerup')move(e);
-   if(active.changed){undo.push(active.before);if(undo.length>24)undo.shift();}
+   if(active.changed)pushStrokeHistory(active.before);
   }
-  active=null;back.disabled=!undo.length;
+  active=null;updateInkHistoryButtons();
   for(const k of Object.keys(panels))change(k);
   save();
  };
@@ -279,7 +308,7 @@ async function saveCheckpoint(key,button){
 }
 function restoreCheckpoint(item){
  if(!ready||active||!Object.hasOwn(panels,item.key)||!Array.isArray(item.ink))return;
- undo.push(clone(data.ink));if(undo.length>24)undo.shift();$('undoInk').disabled=false;
+ pushStrokeHistory(clone(data.ink));
  data.ink[item.key]=clone(item.ink);
  if(item.key==='rough'){data.roughOpen=true;mobileRough=true;}
  else mobileRough=false;
