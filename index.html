@@ -191,10 +191,17 @@ function drawSegment(a,b){
  }
  for(const key of touched)change(key);
 }
+function toolIcon(value){
+ const svg=node('svg',{width:24,height:24,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':2.6,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',focusable:'false'});
+ const d=value==='pen'?'M4 20l1-5L16 4l4 4L9 19l-5 1Zm10-14 4 4':'M4 14 13 5l7 7-7 7H9l-5-5Zm4-4 7 7m-2 2h8';
+ svg.append(node('path',{d}));return svg;
+}
 function installTools(){
  const bar=$('sharedTools'), buttons=[];
  for(const [value,title] of [['pen','ペン'],['erase','消しゴム']]){
-  const button=document.createElement('button');button.type='button';button.textContent=title;
+  const button=document.createElement('button');button.type='button';button.title=title;
+  button.style.minWidth='46px';button.style.display='inline-grid';button.style.placeItems='center';
+  button.setAttribute('aria-label',title);button.append(toolIcon(value));
   button.setAttribute('aria-pressed',String(mode===value));
   button.onclick=()=>{mode=value;for(const [v,b] of buttons)b.setAttribute('aria-pressed',String(v===mode));};
   buttons.push([value,button]);bar.append(button);
