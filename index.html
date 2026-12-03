@@ -53,23 +53,33 @@ dialog{padding:12px;border:1px solid #cbd5e1;border-radius:14px;color:inherit;wi
 .penSwatch::before,.penWeight::before{content:"";display:block;border-radius:50%}
 .penSwatch::before{width:19px;height:19px;background:var(--swatch);border:1px solid #354b67}
 .penWeight::before{width:var(--dot);height:var(--dot);background:#354b67}
+#labelDialog{width:min(420px,calc(100vw - 28px));border:1px solid #cbd5e1;border-radius:12px;padding:16px;color:#243247}
+#labelDialog::backdrop{background:#18253570}
+#labelDialog input{width:100%;font:inherit;font-size:16px;padding:9px;margin:8px 0;border:1px solid #94a3b8;border-radius:8px}
+#labelDialog .bar{justify-content:flex-end;flex-wrap:wrap}
 </style>
 <div id="app">
 <main id="work"></main><div id="toolDock"><div id="sharedTools" class="tools" role="group" aria-label="左右共通の描画ツール"></div></div>
 <section id="chatBox" aria-label="チャット"><div id="chatGrip" role="separator" tabindex="0" aria-label="チャット欄の高さ" aria-orientation="horizontal" aria-controls="chatLog"></div><div id="chatLog" role="log" aria-label="会話履歴" tabindex="0"></div></section><div id="files"></div><form id="compose"><button type="button" id="attach" aria-label="ファイルを添付">＋</button><input type="file" id="pick" multiple hidden><textarea id="draft" rows="1" maxlength="4000" aria-label="指示" placeholder="ここに指示を書く"></textarea><button id="send">送信（試す）</button></form>
-<div class="bar"><div id="status" role="status">ウェブ試作 0.5.1 · 端末内のみ</div><button id="installWeb" hidden type="button">アプリをインストール</button></div>
+<div class="bar"><div id="status" role="status">ウェブ試作 0.5.2 · 端末内のみ</div><button id="installWeb" hidden type="button">アプリをインストール</button></div>
 </div>
-
+<dialog id="labelDialog" aria-labelledby="labelTitle">
+ <label for="labelDraft" id="labelTitle">キャンバスに文字を置く</label>
+ <input id="labelDraft" type="text" maxlength="48" placeholder="例：ここに図を置く" autocomplete="off">
+ <div class="bar"><button id="labelRemove" type="button" hidden>削除</button><button id="labelCancel" type="button">やめる</button><button id="labelApply" type="button">確定</button></div>
+</dialog>
 <script>
 'use strict';
 const $=id=>document.getElementById(id), ns='http://www.w3.org/2000/svg';
 const blank=()=>({ink:{result:[],rough:[]},draft:'',files:[],history:[],roughOpen:true});
 let data=blank(), db, ready=false, expanded=null, mobileRough=false, busy=false;
-let mode='pen',active=null,penColor='#202124',penWidth=6;
+let mode='pen',active=null,penColor='#202124',penWidth=6,labelTarget=null;
 const undo=[],redo=[],panels={};
 const penColors=[['黒','#202124'],['赤','#cf2929'],['青','#155cc4'],['緑','#258240'],['黄','#e8ac00'],['紫','#8c34aa']];
 const penWidths=[3,6,11,19,30];
 const widthFor=s=>penWidths.includes(s.width)?s.width:6;
+const labelSize=28;
+const labelWidth=s=>Math.max(labelSize,[...(s.text||'')].reduce((sum,c)=>sum+(c.codePointAt(0)>127?labelSize:labelSize*.62),0));
 const say=t=>$('status').textContent=t;
 const clone=x=>structuredClone(x);
 function node(tag, attrs={}, content){
@@ -95,6 +105,10 @@ function marks(g,list){
  g.replaceChildren();
  for(const s of list){
   const pts=vertices(s), [x,y]=pts[0], color=s.color, width=widthFor(s);
+  if(s.type==='text'){
+   g.append(node('text',{x,y,fill:color,'font-size':labelSize,'font-family':'sans-serif','dominant-baseline':'hanging'},s.text));
+   continue;
+  }
   g.append(pts.length===1?node('circle',{cx:x,cy:y,r:width/2,fill:color}):node('polyline',{points:pts.map(p=>p.join(',')).join(' '),stroke:color,'stroke-width':width,fill:'none','stroke-linejoin':'round','stroke-linecap':'round'}));
  }
 }
@@ -102,7 +116,7 @@ function inkBounds(key) {
  let l=0,t=0,r=640,b=460;
  for(const stroke of data.ink[key])for(const [x,y] of vertices(stroke)){
   const m=Math.max(7,widthFor(stroke)/2+2);
-  l=Math.min(l,x-m);t=Math.min(t,y-m);r=Math.max(r,x+m);b=Math.max(b,y+m);
+  l=Math.min(l,x-m);t=Math.min(t,y-m);r=Math.max(r,x+(stroke.type==='text'?labelWidth(stroke)+3:m));b=Math.max(b,y+(stroke.type==='text'?labelSize+4:m));
  }
  return {x:l,y:t,w:r-l,h:b-t};
 }
@@ -144,6 +158,15 @@ function build(key,name){
  new ResizeObserver(()=>fit(key)).observe(svg);
  svg.addEventListener('pointerdown',e=>{
   if(!ready||active||e.button!==0)return;
+  if(mode==='text'){
+   e.preventDefault();
+   const transform=svg.getScreenCTM();
+   if(transform) {
+    const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(transform.inverse());
+    openTextLabel(key,p.x,p.y);
+   }
+   return;
+  }
   active={id:e.pointerId,type:mode,before:clone(data.ink),prev:[e.clientX,e.clientY],fragments:{},arrow:null,changed:false};
   svg.setPointerCapture(e.pointerId);
   drawSegment(active.prev,active.prev);
@@ -178,6 +201,7 @@ function drawSegment(a,b){
   if(active.type==='erase'){
    const before=data.ink[key].length;
    data.ink[key]=data.ink[key].filter(stroke=>{
+    if(stroke.type==='text')return true;
     const pts=vertices(stroke);
     const n=Math.max(1,Math.ceil(Math.hypot(last[0]-first[0],last[1]-first[1])/9));
     for(let i=0;i<=n;i++){
@@ -203,6 +227,34 @@ function drawSegment(a,b){
  }
  for(const key of touched)change(key);
 }
+function labelHit(item,x,y){
+ if(item.type!=='text')return false;
+ const [lx,ly]=item.points[0];
+ return x>=lx-4&&x<=lx+labelWidth(item)+4&&y>=ly-4&&y<=ly+labelSize+6;
+}
+function openTextLabel(key,x,y){
+ const list=data.ink[key];
+ let at=-1;
+ for(let i=list.length-1;i>=0;i--)if(labelHit(list[i],x,y)){at=i;break;}
+ labelTarget={key,x,y,at};
+ $('labelDraft').value=at<0?'':list[at].text;
+ $('labelRemove').hidden=at<0;
+ $('labelDialog').showModal();
+ $('labelDraft').focus();
+}
+function applyTextLabel(remove=false){
+ if(!labelTarget)return;
+ const {key,x,y,at}=labelTarget, value=$('labelDraft').value.trim().slice(0,48);
+ if(!remove&&!value){$('labelDraft').focus();return;}
+ if(remove&&at<0)return;
+ const list=data.ink[key];
+ pushStrokeHistory(clone(data.ink));
+ if(remove)list.splice(at,1);
+ else if(at>=0)list[at]={...list[at],text:value};
+ else list.push({type:'text',points:[[x,y]],color:penColor,text:value});
+ $('labelDialog').close();
+ redrawInkHistory();fit(key);
+}
 function toolIcon(value){
  const svg=node('svg',{width:24,height:24,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':2.6,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',focusable:'false'});
  const d=value==='pen'?'M4 20l1-5L16 4l4 4L9 19l-5 1Zm10-14 4 4':'M4 14 13 5l7 7-7 7H9l-5-5Zm4-4 7 7m-2 2h8';
@@ -217,7 +269,7 @@ function updateInkHistoryButtons(){
  const back=$('undoInk'),forward=$('redoInk');
  if(back)back.disabled=!undo.length;
  if(forward)forward.disabled=!redo.length;
- const clear=$('clearInk');if(clear)clear.disabled=!data.ink.result.length&&!data.ink.rough.length;
+ const clear=$('clearInk');if(clear)clear.disabled=!['result','rough'].some(k=>data.ink[k].some(item=>item.type!=='text'));
 }
 function redrawInkHistory(){
  updateInkHistoryButtons();
@@ -250,10 +302,12 @@ function installTools(){
   $('penTool')?.setAttribute('aria-expanded',String(open));
  }
  synchronizeOptions();
- for(const [value,title] of [['pen','ペン'],['erase','消しゴム']]){
+ for(const [value,title] of [['text','文字'],['pen','ペン'],['erase','消しゴム']]){
   const button=document.createElement('button');button.type='button';button.title=title;
   button.style.minWidth='46px';button.style.display='inline-grid';button.style.placeItems='center';
-  button.setAttribute('aria-label',title);button.append(toolIcon(value));
+  button.setAttribute('aria-label',title);
+  if(value==='text'){button.textContent='あ';button.style.fontWeight='750';button.style.fontSize='23px';}
+  else button.append(toolIcon(value));
   button.setAttribute('aria-pressed',String(mode===value));
   if(value==='pen'){button.id='penTool';button.setAttribute('aria-controls','penOptions');button.setAttribute('aria-expanded','false');}
   button.onclick=()=>{
@@ -285,7 +339,7 @@ function installTools(){
  clear.onclick=()=>{
   if(active||clear.disabled||!confirm('左右の手書きを消しますか？ 文章・添付・履歴は残ります。「戻る」で取り消せます。'))return;
   pushStrokeHistory(clone(data.ink));
-  data.ink={result:[],rough:[]};redrawInkHistory();
+  data.ink={result:data.ink.result.filter(item=>item.type==='text'),rough:data.ink.rough.filter(item=>item.type==='text')};redrawInkHistory();
  };
  bar.append(back,forward,clear);
  const rough=document.createElement('button');rough.id='switchRough';rough.type='button';bar.append(rough,options);
@@ -418,6 +472,11 @@ function installChatGrip(){
  resizeChat(chatHeight);
 }
 build('result','成果物');build('rough','ラフ');installTools();installChatGrip();
+$('labelApply').onclick=()=>applyTextLabel();
+$('labelRemove').onclick=()=>applyTextLabel(true);
+$('labelCancel').onclick=()=>$('labelDialog').close();
+$('labelDialog').onclose=()=>{labelTarget=null;};
+$('labelDraft').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();applyTextLabel();}};
 $('switchRough').onclick=()=>{if(matchMedia('(max-width:600px)').matches)mobileRough=!mobileRough;else data.roughOpen=!data.roughOpen;updateLayout();save();};
 matchMedia('(max-width:600px)').addEventListener('change',updateLayout);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&expanded){expanded=null;updateLayout();}});
