@@ -46,11 +46,18 @@ dialog{padding:12px;border:1px solid #cbd5e1;border-radius:14px;color:inherit;wi
 #sharedTools button{min-height:32px;padding:1px 9px;font-size:12px;border-color:#dbe4ed;color:#354b67;background:#fff}
 #sharedTools button[aria-pressed=true]{color:#173c62;background:#e5eef7;border-color:#8ba3bd;font-weight:650}
 #sharedTools button:disabled{color:#6b7786;background:#f7f9fc}
+#sharedTools{flex-wrap:wrap}
+#sharedTools button{min-height:42px}
+#penOptions{width:100%;display:flex;flex-wrap:wrap;gap:4px;padding:3px 0}
+#sharedTools .penSwatch,#sharedTools .penWeight{min-width:41px;display:grid;place-items:center}
+.penSwatch::before,.penWeight::before{content:"";display:block;border-radius:50%}
+.penSwatch::before{width:19px;height:19px;background:var(--swatch);border:1px solid #354b67}
+.penWeight::before{width:var(--dot);height:var(--dot);background:#354b67}
 </style>
 <div id="app">
 <main id="work"></main><div id="toolDock"><div id="sharedTools" class="tools" role="group" aria-label="左右共通の描画ツール"></div></div>
 <section id="chatBox" aria-label="チャット"><div id="chatGrip" role="separator" tabindex="0" aria-label="チャット欄の高さ" aria-orientation="horizontal" aria-controls="chatLog"></div><div id="chatLog" role="log" aria-label="会話履歴" tabindex="0"></div></section><div id="files"></div><form id="compose"><button type="button" id="attach" aria-label="ファイルを添付">＋</button><input type="file" id="pick" multiple hidden><textarea id="draft" rows="1" maxlength="4000" aria-label="指示" placeholder="ここに指示を書く"></textarea><button id="send">送信（試す）</button></form>
-<div class="bar"><div id="status" role="status">ウェブ試作 0.5.0 · 端末内のみ</div><button id="installWeb" hidden type="button">アプリをインストール</button></div>
+<div class="bar"><div id="status" role="status">ウェブ試作 0.5.1 · 端末内のみ</div><button id="installWeb" hidden type="button">アプリをインストール</button></div>
 </div>
 
 <script>
@@ -58,7 +65,11 @@ dialog{padding:12px;border:1px solid #cbd5e1;border-radius:14px;color:inherit;wi
 const $=id=>document.getElementById(id), ns='http://www.w3.org/2000/svg';
 const blank=()=>({ink:{result:[],rough:[]},draft:'',files:[],history:[],roughOpen:true});
 let data=blank(), db, ready=false, expanded=null, mobileRough=false, busy=false;
-let mode='pen', active=null;const undo=[], redo=[], panels={}, penColor='#c32246';
+let mode='pen',active=null,penColor='#202124',penWidth=6;
+const undo=[],redo=[],panels={};
+const penColors=[['黒','#202124'],['赤','#cf2929'],['青','#155cc4'],['緑','#258240'],['黄','#e8ac00'],['紫','#8c34aa']];
+const penWidths=[3,6,11,19,30];
+const widthFor=s=>penWidths.includes(s.width)?s.width:6;
 const say=t=>$('status').textContent=t;
 const clone=x=>structuredClone(x);
 function node(tag, attrs={}, content){
@@ -83,14 +94,15 @@ function vertices(s){
 function marks(g,list){
  g.replaceChildren();
  for(const s of list){
-  const pts=vertices(s), [x,y]=pts[0], color=s.color;
-  g.append(pts.length===1?node('circle',{cx:x,cy:y,r:3.5,fill:color}):node('polyline',{points:pts.map(p=>p.join(',')).join(' '),stroke:color,'stroke-width':6,fill:'none','stroke-linejoin':'round','stroke-linecap':'round'}));
+  const pts=vertices(s), [x,y]=pts[0], color=s.color, width=widthFor(s);
+  g.append(pts.length===1?node('circle',{cx:x,cy:y,r:width/2,fill:color}):node('polyline',{points:pts.map(p=>p.join(',')).join(' '),stroke:color,'stroke-width':width,fill:'none','stroke-linejoin':'round','stroke-linecap':'round'}));
  }
 }
 function inkBounds(key) {
  let l=0,t=0,r=640,b=460;
  for(const stroke of data.ink[key])for(const [x,y] of vertices(stroke)){
-  l=Math.min(l,x-7);t=Math.min(t,y-7);r=Math.max(r,x+7);b=Math.max(b,y+7);
+  const m=Math.max(7,widthFor(stroke)/2+2);
+  l=Math.min(l,x-m);t=Math.min(t,y-m);r=Math.max(r,x+m);b=Math.max(b,y+m);
  }
  return {x:l,y:t,w:r-l,h:b-t};
 }
@@ -170,7 +182,7 @@ function drawSegment(a,b){
     const n=Math.max(1,Math.ceil(Math.hypot(last[0]-first[0],last[1]-first[1])/9));
     for(let i=0;i<=n;i++){
      const t=i/n,at=first.map((x,k)=>x+(last[k]-x)*t);
-     if(pts.some((q,j)=>distance(at,q,pts[j+1]||q)<16))return false;
+     if(pts.some((q,j)=>distance(at,q,pts[j+1]||q)<Math.max(16,widthFor(stroke)/2+6)))return false;
     }
     return true;
    });
@@ -179,7 +191,7 @@ function drawSegment(a,b){
   }
   let frag=active.fragments[key];
   if(!frag||!nearly(frag.points.at(-1),first)){
-   frag={type:'pen',color:penColor,points:[first],sequence:key};
+   frag={type:'pen',color:penColor,width:penWidth,points:[first],sequence:key};
    active.fragments[key]=frag;data.ink[key].push(frag);
   }
   if(!nearly(frag.points.at(-1),last))frag.points.push(last);
@@ -205,6 +217,7 @@ function updateInkHistoryButtons(){
  const back=$('undoInk'),forward=$('redoInk');
  if(back)back.disabled=!undo.length;
  if(forward)forward.disabled=!redo.length;
+ const clear=$('clearInk');if(clear)clear.disabled=!data.ink.result.length&&!data.ink.rough.length;
 }
 function redrawInkHistory(){
  updateInkHistoryButtons();
@@ -213,12 +226,43 @@ function redrawInkHistory(){
 }
 function installTools(){
  const bar=$('sharedTools'), buttons=[];
+ const options=document.createElement('div');options.id='penOptions';options.hidden=true;
+ options.setAttribute('role','group');options.setAttribute('aria-label','ペンの色と太さ');
+ const optionButtons=[];
+ for(const [label,value] of penColors){
+  const b=document.createElement('button');b.type='button';b.className='penSwatch';
+  b.setAttribute('aria-label',label);b.title=label;b.style.setProperty('--swatch',value);
+  b.onclick=()=>{penColor=value;synchronizeOptions();};
+  options.append(b);optionButtons.push([b,()=>penColor===value]);
+ }
+ for(const [index,value] of penWidths.entries()){
+  const b=document.createElement('button');b.type='button';b.className='penWeight';
+  b.setAttribute('aria-label','太さ '+(index+1));b.title='太さ '+(index+1);
+  b.style.setProperty('--dot',Math.min(19,5+index*3)+'px');
+  b.onclick=()=>{penWidth=value;synchronizeOptions();};
+  options.append(b);optionButtons.push([b,()=>penWidth===value]);
+ }
+ function synchronizeOptions(){
+  for(const [b,isSelected] of optionButtons)b.setAttribute('aria-pressed',String(isSelected()));
+ }
+ function showPenOptions(open){
+  options.hidden=!open;
+  $('penTool')?.setAttribute('aria-expanded',String(open));
+ }
+ synchronizeOptions();
  for(const [value,title] of [['pen','ペン'],['erase','消しゴム']]){
   const button=document.createElement('button');button.type='button';button.title=title;
   button.style.minWidth='46px';button.style.display='inline-grid';button.style.placeItems='center';
   button.setAttribute('aria-label',title);button.append(toolIcon(value));
   button.setAttribute('aria-pressed',String(mode===value));
-  button.onclick=()=>{mode=value;for(const [v,b] of buttons)b.setAttribute('aria-pressed',String(v===mode));};
+  if(value==='pen'){button.id='penTool';button.setAttribute('aria-controls','penOptions');button.setAttribute('aria-expanded','false');}
+  button.onclick=()=>{
+   if(active)return;
+   const open=value==='pen'&&(mode!=='pen'||options.hidden);
+   mode=value;
+   for(const [v,b] of buttons)b.setAttribute('aria-pressed',String(v===mode));
+   showPenOptions(open);
+  };
   buttons.push([value,button]);bar.append(button);
  }
  const back=document.createElement('button'), forward=document.createElement('button');
@@ -237,7 +281,15 @@ function installTools(){
   if(active||!redo.length)return;
   undo.push(clone(data.ink));data.ink=redo.pop();redrawInkHistory();
  };
- bar.append(back,forward);const rough=document.createElement('button');rough.id='switchRough';rough.type='button';bar.append(rough);
+ const clear=document.createElement('button');clear.type='button';clear.id='clearInk';clear.textContent='全消去';clear.disabled=true;
+ clear.onclick=()=>{
+  if(active||clear.disabled||!confirm('左右の手書きを消しますか？ 文章・添付・履歴は残ります。「戻る」で取り消せます。'))return;
+  pushStrokeHistory(clone(data.ink));
+  data.ink={result:[],rough:[]};redrawInkHistory();
+ };
+ bar.append(back,forward,clear);
+ const rough=document.createElement('button');rough.id='switchRough';rough.type='button';bar.append(rough,options);
+ $('work').addEventListener('pointerdown',()=>showPenOptions(false));
  const work=$('work');
  const move=e=>{
   if(active?.id!==e.pointerId)return;
@@ -393,6 +445,6 @@ $('compose').onsubmit=async e=>{
 $('draft').disabled=$('attach').disabled=$('send').disabled=true;
 (async()=>{try{data=(await openStore())||data;}catch{say('保存を利用できません。この画面内だけで試せます。');}
  $('draft').value=data.draft;showFiles();renderChat();for(const key of Object.keys(panels))change(key);updateLayout();for(const key of Object.keys(panels))fit(key);
- ready=true;$('draft').disabled=$('attach').disabled=$('send').disabled=false;
+ ready=true;updateInkHistoryButtons();$('draft').disabled=$('attach').disabled=$('send').disabled=false;
 })();
 </script><script src="./pwa.js" defer></script></html>
