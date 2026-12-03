@@ -48,7 +48,9 @@ dialog{padding:12px;border:1px solid #cbd5e1;border-radius:14px;color:inherit;wi
 #sharedTools button:disabled{color:#6b7786;background:#f7f9fc}
 #sharedTools{flex-wrap:wrap}
 #sharedTools button{min-height:42px}
-#penOptions{width:100%;display:flex;flex-wrap:wrap;gap:4px;padding:3px 0}
+#penOptions,#eraserOptions{width:100%;display:flex;flex-wrap:wrap;gap:4px;padding:3px 0}
+#eraserOptions label{min-height:40px;display:flex;align-items:center;gap:8px;padding:0 5px;color:#354b67;font-size:13px}
+#eraserOptions input{max-width:42vw;width:150px;accent-color:#173c62}
 #sharedTools .penSwatch,#sharedTools .penWeight{min-width:41px;display:grid;place-items:center}
 .penSwatch::before,.penWeight::before{content:"";display:block;border-radius:50%}
 .penSwatch::before{width:19px;height:19px;background:var(--swatch);border:1px solid #354b67}
@@ -61,7 +63,7 @@ dialog{padding:12px;border:1px solid #cbd5e1;border-radius:14px;color:inherit;wi
 <div id="app">
 <main id="work"></main><div id="toolDock"><div id="sharedTools" class="tools" role="group" aria-label="左右共通の描画ツール"></div></div>
 <section id="chatBox" aria-label="チャット"><div id="chatGrip" role="separator" tabindex="0" aria-label="チャット欄の高さ" aria-orientation="horizontal" aria-controls="chatLog"></div><div id="chatLog" role="log" aria-label="会話履歴" tabindex="0"></div></section><div id="files"></div><form id="compose"><button type="button" id="attach" aria-label="ファイルを添付">＋</button><input type="file" id="pick" multiple hidden><textarea id="draft" rows="1" maxlength="4000" aria-label="指示" placeholder="ここに指示を書く"></textarea><button id="send">送信（試す）</button></form>
-<div class="bar"><div id="status" role="status">ウェブ試作 0.5.3 · 端末内のみ</div><button id="installWeb" hidden type="button">アプリをインストール</button></div>
+<div class="bar"><div id="status" role="status">ウェブ試作 0.5.4 · 端末内のみ</div><button id="installWeb" hidden type="button">アプリをインストール</button></div>
 </div>
 <dialog id="labelDialog" aria-labelledby="labelTitle">
  <label for="labelDraft" id="labelTitle">キャンバスに文字を置く</label>
@@ -73,7 +75,7 @@ dialog{padding:12px;border:1px solid #cbd5e1;border-radius:14px;color:inherit;wi
 const $=id=>document.getElementById(id), ns='http://www.w3.org/2000/svg';
 const blank=()=>({ink:{result:[],rough:[]},draft:'',files:[],history:[],roughOpen:true});
 let data=blank(), db, ready=false, expanded=null, mobileRough=false, busy=false;
-let mode='pen',active=null,penColor='#202124',penWidth=6,labelTarget=null;
+let mode='pen',active=null,penColor='#202124',penWidth=6,eraserWidth=18,labelTarget=null;
 const undo=[],redo=[],panels={};
 const penColors=[['黒','#202124'],['赤','#cf2929'],['青','#155cc4'],['緑','#258240'],['黄','#e8ac00'],['紫','#8c34aa']];
 const penWidths=[3,6,11,19,30];
@@ -167,7 +169,7 @@ function build(key,name){
    }
    return;
   }
-  active={id:e.pointerId,type:mode,before:clone(data.ink),prev:[e.clientX,e.clientY],fragments:{},arrow:null,changed:false};
+  active={id:e.pointerId,type:mode,before:clone(data.ink),prev:[e.clientX,e.clientY],fragments:{},arrow:null,eraseWidth:eraserWidth,changed:false};
   svg.setPointerCapture(e.pointerId);
   drawSegment(active.prev,active.prev);
  });
@@ -242,7 +244,7 @@ function drawSegment(a,b){
   const key=p.key, convert=([x,y])=>{const t=new DOMPoint(x,y).matrixTransform(m);return [t.x,t.y];};
   const first=convert(h.a),last=convert(h.b);
   if(active.type==='erase'){
-   const radius=8*Math.hypot(m.a,m.b);
+   const radius=(active.eraseWidth??eraserWidth)/2*Math.hypot(m.a,m.b);
    let changed=false;
    const erased=data.ink[key].flatMap(stroke=>{
     const parts=eraseParts(stroke,first,last,radius);
@@ -320,6 +322,12 @@ function installTools(){
  const options=document.createElement('div');options.id='penOptions';options.hidden=true;
  options.setAttribute('role','group');options.setAttribute('aria-label','ペンの色と太さ');
  const optionButtons=[];
+ const eraserOptions=document.createElement('div');eraserOptions.id='eraserOptions';eraserOptions.hidden=true;
+ const label=document.createElement('label');label.textContent='消しゴムの太さ';
+ const range=document.createElement('input');range.type='range';range.min='6';range.max='48';range.value=String(eraserWidth);
+ const valueLabel=document.createElement('output');valueLabel.textContent=String(eraserWidth);
+ range.oninput=()=>{eraserWidth=Number(range.value);valueLabel.textContent=String(eraserWidth);};
+ label.append(range,valueLabel);eraserOptions.append(label);
  for(const [label,value] of penColors){
   const b=document.createElement('button');b.type='button';b.className='penSwatch';
   b.setAttribute('aria-label',label);b.title=label;b.style.setProperty('--swatch',value);
@@ -336,9 +344,10 @@ function installTools(){
  function synchronizeOptions(){
   for(const [b,isSelected] of optionButtons)b.setAttribute('aria-pressed',String(isSelected()));
  }
- function showPenOptions(open){
-  options.hidden=!open;
-  $('penTool')?.setAttribute('aria-expanded',String(open));
+ function showToolOptions(tool){
+  options.hidden=tool!=='pen';eraserOptions.hidden=tool!=='erase';
+  $('penTool')?.setAttribute('aria-expanded',String(!options.hidden));
+  $('eraserTool')?.setAttribute('aria-expanded',String(!eraserOptions.hidden));
  }
  synchronizeOptions();
  for(const [value,title] of [['text','文字'],['pen','ペン'],['erase','消しゴム']]){
@@ -349,12 +358,14 @@ function installTools(){
   else button.append(toolIcon(value));
   button.setAttribute('aria-pressed',String(mode===value));
   if(value==='pen'){button.id='penTool';button.setAttribute('aria-controls','penOptions');button.setAttribute('aria-expanded','false');}
+  if(value==='erase'){button.id='eraserTool';button.setAttribute('aria-controls','eraserOptions');button.setAttribute('aria-expanded','false');}
   button.onclick=()=>{
    if(active)return;
-   const open=value==='pen'&&(mode!=='pen'||options.hidden);
+   const setting=value==='pen'?options:value==='erase'?eraserOptions:null;
+   const open=setting&&(mode!==value||setting.hidden);
    mode=value;
    for(const [v,b] of buttons)b.setAttribute('aria-pressed',String(v===mode));
-   showPenOptions(open);
+   showToolOptions(open?value:null);
   };
   buttons.push([value,button]);bar.append(button);
  }
@@ -381,8 +392,8 @@ function installTools(){
   data.ink={result:data.ink.result.filter(item=>item.type==='text'),rough:data.ink.rough.filter(item=>item.type==='text')};redrawInkHistory();
  };
  bar.append(back,forward,clear);
- const rough=document.createElement('button');rough.id='switchRough';rough.type='button';bar.append(rough,options);
- $('work').addEventListener('pointerdown',()=>showPenOptions(false));
+ const rough=document.createElement('button');rough.id='switchRough';rough.type='button';bar.append(rough,options,eraserOptions);
+ $('work').addEventListener('pointerdown',()=>showToolOptions(null));
  const work=$('work');
  const move=e=>{
   if(active?.id!==e.pointerId)return;
