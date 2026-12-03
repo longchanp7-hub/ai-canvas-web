@@ -1,2 +1,5 @@
-# ai-canvas-web
-AI Canvas Fold web preview. Drawing and history are stored in the browser. No external AI integration.
+# AI Canvas ウェブ試作
+
+Fold向けの左右キャンバスとチャットUIの試作です。外部AI接続はなく、描画・文章・添付・履歴はブラウザ内に保存します。GitHub Pagesにはアプリ本体だけを配置します。
+
+Chromeで公開ページを開いてホーム画面に追加できます。初回読み込みには通信が必要です。次回以降はキャッシュが残っていればオフラインで開けます。公開された変更はオンラインで開き直すと取得します。
