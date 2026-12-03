@@ -61,7 +61,7 @@ dialog{padding:12px;border:1px solid #cbd5e1;border-radius:14px;color:inherit;wi
 <div id="app">
 <main id="work"></main><div id="toolDock"><div id="sharedTools" class="tools" role="group" aria-label="左右共通の描画ツール"></div></div>
 <section id="chatBox" aria-label="チャット"><div id="chatGrip" role="separator" tabindex="0" aria-label="チャット欄の高さ" aria-orientation="horizontal" aria-controls="chatLog"></div><div id="chatLog" role="log" aria-label="会話履歴" tabindex="0"></div></section><div id="files"></div><form id="compose"><button type="button" id="attach" aria-label="ファイルを添付">＋</button><input type="file" id="pick" multiple hidden><textarea id="draft" rows="1" maxlength="4000" aria-label="指示" placeholder="ここに指示を書く"></textarea><button id="send">送信（試す）</button></form>
-<div class="bar"><div id="status" role="status">ウェブ試作 0.5.2 · 端末内のみ</div><button id="installWeb" hidden type="button">アプリをインストール</button></div>
+<div class="bar"><div id="status" role="status">ウェブ試作 0.5.3 · 端末内のみ</div><button id="installWeb" hidden type="button">アプリをインストール</button></div>
 </div>
 <dialog id="labelDialog" aria-labelledby="labelTitle">
  <label for="labelDraft" id="labelTitle">キャンバスに文字を置く</label>
@@ -184,6 +184,49 @@ function clipSegment(a,b,r){
  return {into,out,a:at(into),b:at(out)};
 }
 const nearly=(a,b)=>a&&Math.hypot(a[0]-b[0],a[1]-b[1])<.05;
+
+function eraserCut(a,b,p,q,r){
+ // A swept eraser is the union of a strip and discs at the endpoints.
+ if(Math.max(a[0],b[0])+r<Math.min(p[0],q[0])||Math.min(a[0],b[0])-r>Math.max(p[0],q[0])||
+    Math.max(a[1],b[1])+r<Math.min(p[1],q[1])||Math.min(a[1],b[1])-r>Math.max(p[1],q[1]))return null;
+ const dx=q[0]-p[0],dy=q[1]-p[1],s=dx*dx+dy*dy;
+ const vx=b[0]-a[0],vy=b[1]-a[1],len=Math.hypot(vx,vy);
+ const local=([x,y])=>[((x-a[0])*vx+(y-a[1])*vy)/len,((y-a[1])*vx-(x-a[0])*vy)/len];
+ let lo=1,hi=0;
+ const add=(l,h)=>{l=Math.max(l,0);h=Math.min(h,1);if(l<=h){lo=Math.min(lo,l);hi=Math.max(hi,h);}};
+ function circle([x,y]){
+  const fx=p[0]-x,fy=p[1]-y,c=fx*fx+fy*fy-r*r;
+  if(!s){if(c<=0)add(0,1);return;}
+  const dot=fx*dx+fy*dy,disc=dot*dot-s*c;
+  if(disc>=0){const root=Math.sqrt(disc);add((-dot-root)/s,(-dot+root)/s);}
+ }
+ circle(a);
+ if(len>1e-6){
+  circle(b);
+  const strip=clipSegment(local(p),local(q),{left:0,right:len,top:-r,bottom:r});
+  if(strip)add(strip.into,strip.out);
+ }
+ return lo<=hi?[lo,hi]:null;
+}
+function eraseParts(stroke,a,b,radius){
+ if(stroke.type==='text')return [stroke];
+ const pts=vertices(stroke),r=radius+widthFor(stroke)/2;
+ if(pts.length===1)return eraserCut(a,b,pts[0],pts[0],r)?[]:[stroke];
+ let parts=[],piece=[],changed=false;
+ function append(p){if(!piece.length||!nearly(piece.at(-1),p))piece.push(p);}
+ function flush(){if(piece.length)parts.push(piece);piece=[];}
+ for(let i=1;i<pts.length;i++){
+  const p=pts[i-1],q=pts[i],cut=eraserCut(a,b,p,q,r);
+  if(!cut||cut[1]-cut[0]<1e-6){append(p);append(q);continue;}
+  changed=true;
+  const at=t=>[p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t];
+  if(cut[0]>1e-6){append(p);append(at(cut[0]));}
+  flush();
+  if(cut[1]<1-1e-6){append(at(cut[1]));append(q);}
+ }
+ flush();
+ return changed?parts.map(points=>({...stroke,type:'pen',points})):[stroke];
+}
 function drawSegment(a,b){
  const hits=[];
  for(const p of Object.values(panels)){
@@ -199,18 +242,14 @@ function drawSegment(a,b){
   const key=p.key, convert=([x,y])=>{const t=new DOMPoint(x,y).matrixTransform(m);return [t.x,t.y];};
   const first=convert(h.a),last=convert(h.b);
   if(active.type==='erase'){
-   const before=data.ink[key].length;
-   data.ink[key]=data.ink[key].filter(stroke=>{
-    if(stroke.type==='text')return true;
-    const pts=vertices(stroke);
-    const n=Math.max(1,Math.ceil(Math.hypot(last[0]-first[0],last[1]-first[1])/9));
-    for(let i=0;i<=n;i++){
-     const t=i/n,at=first.map((x,k)=>x+(last[k]-x)*t);
-     if(pts.some((q,j)=>distance(at,q,pts[j+1]||q)<Math.max(16,widthFor(stroke)/2+6)))return false;
-    }
-    return true;
+   const radius=8*Math.hypot(m.a,m.b);
+   let changed=false;
+   const erased=data.ink[key].flatMap(stroke=>{
+    const parts=eraseParts(stroke,first,last,radius);
+    if(parts.length!==1||parts[0]!==stroke)changed=true;
+    return parts;
    });
-   if(before!==data.ink[key].length){active.changed=true;touched.add(key);}
+   if(changed){data.ink[key]=erased;active.changed=true;touched.add(key);}
    continue;
   }
   let frag=active.fragments[key];
