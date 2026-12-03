@@ -49,8 +49,8 @@ dialog{padding:12px;border:1px solid #cbd5e1;border-radius:14px;color:inherit;wi
 </style>
 <div id="app">
 <main id="work"></main><div id="toolDock"><div id="sharedTools" class="tools" role="group" aria-label="左右共通の描画ツール"></div></div>
-<section id="chatBox" aria-label="チャット"><div id="chatGrip" role="separator" tabindex="0" aria-label="チャット欄の高さ" aria-orientation="horizontal" aria-controls="chatLog"></div><div id="chatLog" role="log" aria-label="会話履歴" tabindex="0"></div></section><div id="files"></div><form id="compose"><button type="button" id="attach" aria-label="ファイルを添付">＋</button><input type="file" id="pick" multiple hidden><textarea id="draft" rows="1" maxlength="4000" aria-label="指示" placeholder="ここだけ円グラフにして"></textarea><button id="send">送信（試す）</button></form>
-<div class="bar"><div id="status" role="status">ウェブ試作 0.4.8 · 端末内のみ</div><button id="installWeb" hidden type="button">アプリをインストール</button></div>
+<section id="chatBox" aria-label="チャット"><div id="chatGrip" role="separator" tabindex="0" aria-label="チャット欄の高さ" aria-orientation="horizontal" aria-controls="chatLog"></div><div id="chatLog" role="log" aria-label="会話履歴" tabindex="0"></div></section><div id="files"></div><form id="compose"><button type="button" id="attach" aria-label="ファイルを添付">＋</button><input type="file" id="pick" multiple hidden><textarea id="draft" rows="1" maxlength="4000" aria-label="指示" placeholder="ここに指示を書く"></textarea><button id="send">送信（試す）</button></form>
+<div class="bar"><div id="status" role="status">ウェブ試作 0.4.9 · 端末内のみ</div><button id="installWeb" hidden type="button">アプリをインストール</button></div>
 </div>
 
 <script>
@@ -67,17 +67,7 @@ function node(tag, attrs={}, content){
  if(content!==undefined)e.textContent=content;
  return e;
 }
-function sample(g){
- const txt=(x,y,t,size,weight=400)=>g.append(node('text',{x,y,'font-size':size,'font-weight':weight,fill:'#243247'},t));
- g.append(node('rect',{width:640,height:460,fill:'#fff'}));
- txt(50,91,'売上の内訳',44,700);txt(50,127,'サンプル資料',23);
- g.append(node('rect',{x:47,y:155,width:546,height:59,rx:8,fill:'#e4eef9'}));
- txt(72,194,'カテゴリ',29,650);txt(404,194,'売上',29,650);
- [['店内','60万円'],['持ち帰り','30万円'],['その他','10万円']].forEach(([name,v],i)=>{
-  const y=252+i*66;txt(72,y,name,31);txt(404,y,v,31);
-  g.append(node('line',{x1:50,y1:y+20,x2:590,y2:y+20,stroke:'#d7e2ee','stroke-width':2}));
- });
-}
+
 const distance=(p,a,b)=>{
  const dx=b[0]-a[0],dy=b[1]-a[1];
  const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1)));
@@ -137,7 +127,7 @@ function build(key,name){
  const shot=document.createElement('button');shot.type='button';shot.textContent='スクショ';shot.setAttribute('aria-label',name+'だけスクショを保存');shot.onclick=()=>saveCheckpoint(key,shot);
  actions.append(shot,zoom);head.append(label,actions);
  const svg=node('svg',{viewBox:'0 0 640 460',class:'paper','aria-label':name+'の描画面'});
- const background=node('g'), layer=node('g',{'pointer-events':'none'});if(key==='result')sample(background);svg.append(background,layer);
+ const background=node('g'), layer=node('g',{'pointer-events':'none'});svg.append(background,layer);
  root.append(head,svg);$('work').append(root);panels[key]={key,name,root,zoom,svg,layer};
  new ResizeObserver(()=>fit(key)).observe(svg);
  svg.addEventListener('pointerdown',e=>{
@@ -258,7 +248,7 @@ function snapshot(which,onlyVisible=false){
  const width=Math.round(w*scale),height=Math.round(h*scale);
  const svg=node('svg',{viewBox:[x,y,w,h].join(' '),width,height});
  svg.append(node('rect',{x,y,width:w,height:h,fill:'#fff'}));
- if(which==='result')sample(svg);
+
  const g=node('g');marks(g,data.ink[which]);svg.append(g);
  const xml=new XMLSerializer().serializeToString(svg);
  return new Promise((resolve,reject)=>{
