@@ -58,27 +58,23 @@ dialog{padding:12px;border:1px solid #cbd5e1;border-radius:14px;color:inherit;wi
 #sharedTools .penSwatch{min-width:0;padding:0;display:grid;place-items:center}
 .penSwatch::before{content:"";display:block;border-radius:50%;width:19px;height:19px;background:var(--swatch);border:1px solid #354b67}
 @media(max-width:340px){#sharedTools .brush-size{gap:4px;font-size:12px}}
-#labelDialog{width:min(420px,calc(100vw - 28px));border:1px solid #cbd5e1;border-radius:12px;padding:16px;color:#243247}
-#labelDialog::backdrop{background:#18253570}
-#labelDialog input{width:100%;font:inherit;font-size:16px;padding:9px;margin:8px 0;border:1px solid #94a3b8;border-radius:8px}
-#labelDialog .bar{justify-content:flex-end;flex-wrap:wrap}
+section.panel{position:relative}
+#previewRefresh{min-height:28px;padding:1px 8px;font-size:12px;white-space:nowrap;margin-left:auto}
+#previewVersion{color:#465974;font-size:12px;white-space:nowrap}
+.inline-label{position:absolute;z-index:3;margin:0;padding:0 2px;border:0;border-bottom:1px solid #174878;background:#fff;font:16px/1.35 system-ui,sans-serif}
+.inline-label:focus{outline:none;border-bottom-width:2px}
 </style>
 <div id="app">
 <main id="work"></main><div id="toolDock"><div id="sharedTools" class="tools" role="group" aria-label="左右共通の描画ツール"></div></div>
 <section id="chatBox" aria-label="チャット"><div id="chatGrip" role="separator" tabindex="0" aria-label="チャット欄の高さ" aria-orientation="horizontal" aria-controls="chatLog"></div><div id="chatLog" role="log" aria-label="会話履歴" tabindex="0"></div></section><div id="files"></div><form id="compose"><button type="button" id="attach" aria-label="ファイルを添付">＋</button><input type="file" id="pick" multiple hidden><textarea id="draft" rows="1" maxlength="4000" aria-label="指示" placeholder="ここに指示を書く"></textarea><button id="send">送信（試す）</button></form>
-<div class="bar"><div id="status" role="status">ウェブ試作 0.5.5 · 端末内のみ</div><button id="installWeb" hidden type="button">アプリをインストール</button></div>
+<div class="bar"><div><div id="previewVersion">ウェブ試作 0.5.6 · 端末内のみ</div><div id="status" role="status"></div></div><button id="previewRefresh" type="button" title="端末に保存してからこの画面を更新">⟳ 更新</button><button id="installWeb" hidden type="button">アプリをインストール</button></div>
 </div>
-<dialog id="labelDialog" aria-labelledby="labelTitle">
- <label for="labelDraft" id="labelTitle">キャンバスに文字を置く</label>
- <input id="labelDraft" type="text" maxlength="48" placeholder="例：ここに図を置く" autocomplete="off">
- <div class="bar"><button id="labelRemove" type="button" hidden>削除</button><button id="labelCancel" type="button">やめる</button><button id="labelApply" type="button">確定</button></div>
-</dialog>
 <script>
 'use strict';
 const $=id=>document.getElementById(id), ns='http://www.w3.org/2000/svg';
 const blank=()=>({ink:{result:[],rough:[]},draft:'',files:[],history:[],roughOpen:true});
 let data=blank(), db, ready=false, expanded=null, mobileRough=false, busy=false;
-let mode='pen',active=null,penColor='#202124',penWidth=6,eraserWidth=18,labelTarget=null;
+let mode='pen',active=null,penColor='#202124',penWidth=6,eraserWidth=18,labelTarget=null,labelTap=null,refreshing=false;
 const undo=[],redo=[],panels={};
 const penColors=[['黒','#202124'],['赤','#cf2929'],['青','#155cc4'],['緑','#258240'],['黄','#e8ac00'],['紫','#8c34aa']];
 const minPenWidth=1,maxPenWidth=30;
@@ -131,9 +127,10 @@ function fit(key){
  const {x,y,w,h}=inkBounds(key), scale=Math.max(w/box.width,h/box.height);
  const width=box.width*scale,height=box.height*scale;
  svg.setAttribute('viewBox',[x+(w-width)/2,y+(h-height)/2,width,height].join(' '));
+  if(labelTarget?.key===key)positionInlineLabel();
 }
 function change(which){
- marks(panels[which].layer,data.ink[which]);
+ marks(panels[which].layer,data.ink[which].filter(mark=>labelTarget?.key!==which||mark!==labelTarget.mark));
 }
 function updateLayout(){
  const dock=expanded?panels[expanded].root:$('toolDock');
@@ -153,7 +150,7 @@ function build(key,name){
  const root=document.createElement('section');root.id=key+'Panel';root.className='panel';root.setAttribute('aria-label',name);
  const head=document.createElement('div');head.className='bar';
  const label=document.createElement('b');label.textContent=name;
- const zoom=document.createElement('button');zoom.type='button';zoom.onclick=()=>{expanded=expanded===key?null:key;updateLayout();};
+ const zoom=document.createElement('button');zoom.type='button';zoom.onclick=()=>{finishInlineLabel();expanded=expanded===key?null:key;updateLayout();};
  const actions=document.createElement('div');actions.className='paneActions';
  const shot=document.createElement('button');shot.type='button';shot.textContent='スクショ';shot.setAttribute('aria-label',name+'だけスクショを保存');shot.onclick=()=>saveCheckpoint(key,shot);
  actions.append(shot,zoom);head.append(label,actions);
@@ -162,19 +159,25 @@ function build(key,name){
  root.append(head,svg);$('work').append(root);panels[key]={key,name,root,zoom,svg,layer};
  new ResizeObserver(()=>fit(key)).observe(svg);
  svg.addEventListener('pointerdown',e=>{
-  if(!ready||active||e.button!==0)return;
+  if(!ready||refreshing||active||e.button!==0)return;
   if(mode==='text'){
-   e.preventDefault();
-   const transform=svg.getScreenCTM();
-   if(transform) {
-    const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(transform.inverse());
-    openTextLabel(key,p.x,p.y);
-   }
+   labelTap={key,id:e.pointerId,x:e.clientX,y:e.clientY};
    return;
   }
   active={id:e.pointerId,type:mode,before:clone(data.ink),prev:[e.clientX,e.clientY],fragments:{},arrow:null,eraseWidth:eraserWidth,changed:false};
   svg.setPointerCapture(e.pointerId);
   drawSegment(active.prev,active.prev);
+ });
+ svg.addEventListener('pointermove',e=>{
+  if(labelTap?.id===e.pointerId&&Math.hypot(e.clientX-labelTap.x,e.clientY-labelTap.y)>8)labelTap=null;
+ });
+ for(const event of ['pointercancel','pointerleave'])svg.addEventListener(event,e=>{if(labelTap?.id===e.pointerId)labelTap=null;});
+ svg.addEventListener('pointerup',e=>{
+  const tap=labelTap;labelTap=null;
+  if(mode!=='text'||!tap||tap.key!==key||tap.id!==e.pointerId||Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>8)return;
+  const m=svg.getScreenCTM();if(!m)return;
+  const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(m.inverse());
+  openInlineLabel(key,p.x,p.y);
  });
 }
 function clipSegment(a,b,r){
@@ -276,28 +279,47 @@ function labelHit(item,x,y){
  const [lx,ly]=item.points[0];
  return x>=lx-4&&x<=lx+labelWidth(item)+4&&y>=ly-4&&y<=ly+labelSize+6;
 }
-function openTextLabel(key,x,y){
- const list=data.ink[key];
- let at=-1;
- for(let i=list.length-1;i>=0;i--)if(labelHit(list[i],x,y)){at=i;break;}
- labelTarget={key,x,y,at};
- $('labelDraft').value=at<0?'':list[at].text;
- $('labelRemove').hidden=at<0;
- $('labelDialog').showModal();
- $('labelDraft').focus();
-}
-function applyTextLabel(remove=false){
+function positionInlineLabel(){
  if(!labelTarget)return;
- const {key,x,y,at}=labelTarget, value=$('labelDraft').value.trim().slice(0,48);
- if(!remove&&!value){$('labelDraft').focus();return;}
- if(remove&&at<0)return;
- const list=data.ink[key];
- pushStrokeHistory(clone(data.ink));
- if(remove)list.splice(at,1);
- else if(at>=0)list[at]={...list[at],text:value};
- else list.push({type:'text',points:[[x,y]],color:penColor,text:value});
- $('labelDialog').close();
- redrawInkHistory();fit(key);
+ const {key,x,y,input}=labelTarget, {root,svg}=panels[key], m=svg.getScreenCTM();
+ if(!m)return;
+ const p=new DOMPoint(x,y).matrixTransform(m), frame=root.getBoundingClientRect(), paper=svg.getBoundingClientRect();
+ const left=Math.max(paper.left,Math.min(p.x,paper.right-58));
+ const top=Math.max(paper.top,Math.min(p.y,paper.bottom-28));
+ input.style.left=(left-frame.left)+'px';input.style.top=(top-frame.top)+'px';
+ input.style.width=Math.max(40,Math.min(205,paper.right-left-2))+'px';
+ input.style.color=labelTarget.mark?.color||penColor;
+}
+function openInlineLabel(key,x,y){
+ finishInlineLabel();
+ const list=data.ink[key], mark=[...list].reverse().find(it=>labelHit(it,x,y));
+ if(mark)[x,y]=mark.points[0];
+ const input=document.createElement('input');input.type='text';input.className='inline-label';
+ input.maxLength=48;input.autocomplete='off';input.setAttribute('aria-label','配置する文字');
+ input.value=mark?.text||'';
+ labelTarget={key,x,y,mark,input};
+ input.onblur=()=>finishInlineLabel();
+ input.onkeydown=e=>{
+  if(e.isComposing)return;
+  if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();e.stopPropagation();finishInlineLabel(e.key!=='Escape');}
+ };
+ panels[key].root.append(input);positionInlineLabel();change(key);
+ input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);
+}
+function finishInlineLabel(commit=true){
+ if(!labelTarget)return;
+ const {key,x,y,mark,input}=labelTarget;
+ const value=input.value.trim().slice(0,48);
+ labelTarget=null;input.remove();
+ const list=data.ink[key], at=mark?list.indexOf(mark):-1;
+ let changed=false;
+ if(commit&&(!mark||at>=0)&&value!==(mark?.text||'')){
+  pushStrokeHistory(clone(data.ink));
+  if(at>=0){if(value)list[at]={...mark,text:value};else list.splice(at,1);}
+  else if(value)list.push({type:'text',points:[[x,y]],color:penColor,text:value});
+  changed=true;
+ }
+ change(key);if(changed){fit(key);updateInkHistoryButtons();save();}
 }
 function toolIcon(value){
  const svg=node('svg',{width:24,height:24,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':2.6,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',focusable:'false'});
@@ -371,6 +393,7 @@ function installTools(){
   if(value==='erase'){button.id='eraserTool';button.setAttribute('aria-controls','eraserOptions');button.setAttribute('aria-expanded','false');}
   button.onclick=()=>{
    if(active)return;
+   finishInlineLabel();
    const setting=value==='pen'?options:value==='erase'?eraserOptions:null;
    const open=setting&&(mode!==value||setting.hidden);
    mode=value;
@@ -425,12 +448,30 @@ function installTools(){
  for(const event of ['pointerup','pointercancel','lostpointercapture'])work.addEventListener(event,stop);
 }
 
-function save(){
- if(!db||!ready)return;
+function writeWorkspace(){return new Promise((resolve,reject)=>{
+ if(!db||!ready){reject(Error('storage unavailable'));return;}
  try{
   const tx=db.transaction('workspace','readwrite');tx.objectStore('workspace').put(data,'active');
-  tx.onerror=()=>say('端末に保存できませんでした。この画面を閉じないでください。');
- }catch{say('端末に保存できませんでした。この画面を閉じないでください。');}
+  tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('storage failed'));
+ }catch(e){reject(e);}
+});}
+function save(){
+ if(!db||!ready)return;
+ writeWorkspace().catch(()=>say('端末に保存できませんでした。この画面を閉じないでください。'));
+}
+async function refreshPreview(){
+ if(!ready||active||busy||refreshing)return;
+ const button=$('previewRefresh');refreshing=true;button.disabled=true;
+ finishInlineLabel();$('draft').disabled=true;
+ try{
+  await writeWorkspace();say('更新しています…');
+  if('serviceWorker' in navigator) {
+   const update=navigator.serviceWorker.getRegistration().then(reg=>reg?.update()).catch(()=>{});
+   await Promise.race([update,new Promise(resolve=>setTimeout(resolve,1400))]);
+  }
+  await writeWorkspace();
+  location.reload();
+ }catch{say('保存できなかったので更新を中止しました。');refreshing=false;button.disabled=$('draft').disabled=false;}
 }
 function openStore(){return new Promise((resolve,reject)=>{
  const req=indexedDB.open('ai-canvas-web-preview-01',1);
@@ -532,12 +573,9 @@ function installChatGrip(){
  resizeChat(chatHeight);
 }
 build('result','成果物');build('rough','ラフ');installTools();installChatGrip();
-$('labelApply').onclick=()=>applyTextLabel();
-$('labelRemove').onclick=()=>applyTextLabel(true);
-$('labelCancel').onclick=()=>$('labelDialog').close();
-$('labelDialog').onclose=()=>{labelTarget=null;};
-$('labelDraft').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();applyTextLabel();}};
-$('switchRough').onclick=()=>{if(matchMedia('(max-width:600px)').matches)mobileRough=!mobileRough;else data.roughOpen=!data.roughOpen;updateLayout();save();};
+$('previewRefresh').onclick=refreshPreview;
+window.addEventListener('pagehide',()=>{finishInlineLabel();});
+$('switchRough').onclick=()=>{finishInlineLabel();if(matchMedia('(max-width:600px)').matches)mobileRough=!mobileRough;else data.roughOpen=!data.roughOpen;updateLayout();save();};
 matchMedia('(max-width:600px)').addEventListener('change',updateLayout);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&expanded){expanded=null;updateLayout();}});
 $('draft').oninput=()=>{data.draft=$('draft').value;save();};
@@ -548,7 +586,8 @@ $('pick').onchange=e=>{
  e.target.value='';showFiles();save();if(skipped)say('添付は5件まで、1件8MBまでです。');
 };
 $('compose').onsubmit=async e=>{
- e.preventDefault();if(!ready||busy)return;
+ e.preventDefault();if(!ready||busy||refreshing)return;
+ finishInlineLabel();
  const text=data.draft.trim(), keys=['result','rough'].filter(k=>data.ink[k].length), files=data.files.slice();
  if(!text&&!keys.length&&!files.length){say('文章、描画、添付のいずれかを追加してください。');return;}
  busy=true;$('send').disabled=true;
