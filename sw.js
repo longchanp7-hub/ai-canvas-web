@@ -1,5 +1,5 @@
 'use strict';
-const cacheName = 'ai-canvas-web-preview:3';
+const cacheName = 'ai-canvas-web-preview:4';
 const assets = ['./', './index.html', './manifest.webmanifest', './pwa.js', './icon-192.png', './icon-512.png'];
 const scope = self.registration.scope;
 const allowed = new Set(assets.map(path => new URL(path, scope).href));
